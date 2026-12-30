@@ -34,6 +34,7 @@ class getExistingLeavesHelperPydanticModel(BaseModel):
     start_half: str
     end_date: str
     end_half: str
+    exclude_leave_id: Optional[str] = None
 
 
 class fetchAppliedLeavesQueryPydanticModel(BaseModel):
@@ -48,7 +49,6 @@ class updateLeavesQueryPydanticModel(BaseModel):
 
 
 class fetchAppliedOrganizationLeave(BaseModel):
-    org_id: str
-    date: date
+    date: Optional[date]
     page: int
     limit: int

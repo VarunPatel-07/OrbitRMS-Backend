@@ -2,6 +2,7 @@ import json
 import os
 import time
 import unicodedata
+from urllib.parse import quote
 
 import httpx
 import requests
@@ -22,13 +23,14 @@ load_dotenv(override=True)
 API_RATE_LIMITING = EnvConfig.API_RATE_LIMITING
 GEONAME_API_USERNAME = EnvConfig.GEONAME_API_USERNAME
 REST_API_URL = EnvConfig.REST_API_URL
+REST_API_URL_SECRET_KEY = EnvConfig.REST_API_URL_SECRET_KEY
 
 
-async def fetch_data(url, retries=3, timeout=20):
+async def fetch_data(url, retries=3, timeout=20, headers=None):
     async with httpx.AsyncClient() as client:
         for attempt in range(retries):
             try:
-                response = await client.get(url, timeout=timeout)
+                response = await client.get(url, timeout=timeout, headers=headers)
                 response.raise_for_status()
                 return response.json()
             except (httpx.RequestError, httpx.TimeoutException) as e:
@@ -66,47 +68,55 @@ async def FetchAllTheCountry(request: Request, order: str = Query("asc", alias="
                 "data": cached_sorted_data,
             }
 
-        response = requests.get(REST_API_URL)
+        countries = []
+        offset = 0
 
-        if response.status_code == 200:
-            countryData = response.json()
-
-            countryArray = []
-
-            for country in countryData:
-                global country_number_code
-                if country.get("idd"):
-                    root = country.get("idd").get("root", "")
-                    suffixes = country.get("idd").get("suffixes", [])
-                    if suffixes:
-                        country_number_code = root + suffixes[0]
-                    else:
-                        country_number_code = root
-
-                refinedObj = {
-                    "country_name": country.get("name", {}).get("common", "N/A"),
-                    "country_flag": country.get("flag", "N/A"),
-                    "country_code": country.get("cca2"),
-                    "country_number_code": country_number_code,
-                }
-                countryArray.append(refinedObj)
-
-            sortedData = sorted(countryArray, key=lambda x: x["country_name"], reverse=(order.lower() == "desc"))
-
-            await cache_database.set(cache_data_key, json.dumps(sortedData), ex=30 * 24 * 3600)
-            return {
-                "message": SUCCESS_MESSAGE.COUNTRY_INFO_FETCHED_SUCCESSFULLY,
-                "success": SUCCESS.TRUE,
-                "data": sortedData,
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={
-                    "message": ERROR_MESSAGE.ERROR_WHILE_FETCHING_COUNTRY,
-                    "success": SUCCESS.FALSE,
-                },
+        while True:
+            response = requests.get(
+                REST_API_URL,
+                params={"offset": offset},
+                headers={"Authorization": f"Bearer {REST_API_URL_SECRET_KEY}"},
+                timeout=20,
             )
+
+            response.raise_for_status()
+
+            page = response.json()["data"]
+            countries.extend(page["objects"])
+
+            if not page["meta"]["more"]:
+                break
+            offset += page["meta"]["limit"]
+
+        countryArray = []
+
+        for country in countries:
+            country_code = country["codes"]["alpha_2"]
+
+            if not country_code:
+                continue
+
+            calling_codes = country.get("calling_codes") or []
+
+            countryArray.append(
+                {
+                    "country_name": country["names"]["common"],
+                    "country_flag": country["flag"]["emoji"],
+                    "country_code": country_code,
+                    "country_number_code": f"+{calling_codes[0]}" if calling_codes else "",
+                }
+            )
+
+        sortedData = sorted(countryArray, key=lambda x: x["country_name"], reverse=(order.lower() == "desc"))
+
+        await cache_database.set(cache_data_key, json.dumps(sortedData), ex=30 * 24 * 3600)
+
+        return {
+            "message": SUCCESS_MESSAGE.COUNTRY_INFO_FETCHED_SUCCESSFULLY,
+            "success": SUCCESS.TRUE,
+            "data": sortedData,
+        }
+
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -291,17 +301,27 @@ async def getCountryFormats(request: Request, country_code: str = Query(..., ali
                     "country_date_formate": formatted_cached_data.get("country_date_formate"),
                 },
             }
-        url = f"https://restcountries.com/v3.1/alpha/{country_code}"
-        response = await fetch_data(url=url)
+        base_url = REST_API_URL.split("?")[0]
+        response = await fetch_data(
+            url=f"{base_url}/codes.alpha_2/{quote(country_code, safe='')}",
+            headers={"Authorization": f"Bearer {REST_API_URL_SECRET_KEY}"},
+        )
 
-        resData = response[0]
+        countries = response["data"]["objects"]
 
-        if not isinstance(response, list) or not resData or "status" in response:
+        # An unknown country code returns 200 with an empty list
+        if not countries:
             raise ValueError("country Not Found")
 
+        resData = countries[0]
+
         timeZones = resData.get("timezones")
-        country_code = resData.get("cca2")
-        postalCode = resData.get("postalCode")
+        country_code = resData["codes"]["alpha_2"]
+        postalCode = resData.get("postal_code") or {}
+
+        # Countries without postal codes return an empty format
+        if not postalCode.get("format"):
+            postalCode = None
 
         country_date_formate = await formateDateOnTheBaseOfTheCountry(country_code)
 
@@ -336,71 +356,6 @@ async def getCountryFormats(request: Request, country_code: str = Query(..., ali
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "message": ERROR_MESSAGE.ERROR_WHILE_FETCHING_STATE_DATA,
-                "success": SUCCESS.FALSE,
-                "error": str(e),
-            },
-        )
-
-
-@countryApiRouter.get("/fetchAllCountry", status_code=status.HTTP_200_OK)
-@limiter.limit(API_RATE_LIMITING)
-async def fetchAllTheCountryData(request: Request, order: str = Query("asc", alias="order")):
-    try:
-        cache_data_key = "AllCountryCachedDataKey_order_" + order.lower()
-        cache_data = await cache_database.get(cache_data_key)
-        if cache_data:
-            sorted_cached_data = json.loads(cache_data)
-            return {
-                "message": SUCCESS_MESSAGE.FETCHED_SUCCESSFULLY,
-                "success": SUCCESS.TRUE,
-                "data": sorted_cached_data,
-            }
-
-        response = await fetch_data(url=REST_API_URL)
-
-        countryData = response
-
-        data = []
-        for country in countryData:
-
-            postal_code = country.get("postalCode")
-            default_postal_code = {
-                "format": "##########",
-                "regex": "^(\\d{10})$",
-            }
-
-            global country_number_code
-            if country.get("idd"):
-                root = country.get("idd").get("root", "")
-                suffixes = country.get("idd").get("suffixes", [])
-                if suffixes:
-                    country_number_code = root + suffixes[0]
-                else:
-                    country_number_code = root
-            obj = {
-                "postal_code": postal_code if postal_code else default_postal_code,
-                "country_name": country.get("name", {}).get("common", "N/A"),
-                "country_code": country.get("cca2"),
-                "country_flag": country.get("flag", "N/A"),
-                "country_number_code": country_number_code,
-            }
-
-            data.append(obj)
-        reverse = order.lower() == "desc"
-
-        data.sort(key=lambda x: x["country_name"], reverse=reverse)
-
-        await cache_database.set(cache_data_key, json.dumps(data), ex=30 * 24 * 3600)
-        return {
-            "message": SUCCESS_MESSAGE.FETCHED_SUCCESSFULLY,
-            "success": SUCCESS.TRUE,
-            "data": data,
-        }
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={
-                "message": ERROR_MESSAGE.ERROR_WHILE_FETCHING_COUNTRY,
                 "success": SUCCESS.FALSE,
                 "error": str(e),
             },

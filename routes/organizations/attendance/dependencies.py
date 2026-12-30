@@ -48,13 +48,11 @@ def update_leave_request_dependencies(
 
 
 def get_organization_fetch_leaves_dependencies(
-    org_id: str = Query(..., alias="org-id"),
-    date: str = Query(..., alias="date"),
+    date: Optional[str] = Query(None, alias="date"),
     page: int = Query(..., alias="page"),
     limit: int = Query(..., alias="limit"),
 ):
     return fetchAppliedOrganizationLeave(
-        org_id=org_id,
         date=date,
         page=page,
         limit=limit,

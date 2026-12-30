@@ -154,6 +154,7 @@ ACCOUNT_ACTIVATED_SUCCESSFULLY = "Account Activated SuccessFully"
 SOCIAL_MEDIA_ACCOUNT_DISCONNECTED_SUCCESSFULLY = "Social Media Account Disconnected SuccessFully"
 RESPONSE_GENERATED_SUCCESSFULLY = "response generated successfully"
 LEAVE_APPLIED_SUCCESSFULLY = "Leave Added Successfully"
+LEAVE_UPDATED_SUCCESSFULLY = "Leave Updated Successfully"
 LEAVES_FETCHED_SUCCESSFULLY = "All Leaves Fetched Successfully"
 POST_UPLOADED_SUCCESSFULLY = "Post Uploaded Successfully"
 

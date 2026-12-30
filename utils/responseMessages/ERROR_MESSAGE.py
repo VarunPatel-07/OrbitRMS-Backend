@@ -318,6 +318,10 @@ class ATTENDANCE_MODULE:
     NOT_AUTHORIZED_TO_MANAGE_LEAVE_UPDATE = "You are not authorized to manage this employee's leave request."
     PLEASE_PROVIDE_APPROPRIATE_LEAVE_STATUS = "please provide appropriate leave status"
     LEAVE_REQUEST_NOT_ALLOWED = "You can't update a leave that is rejected or cancelled"
+    LEAVE_NOT_FOUND = "Leave Request Not Found"
+    LEAVE_EDIT_ONLY_ALLOWED_WHEN_PENDING = "You can only edit a leave request that is still pending"
+    NOT_AUTHORIZED_TO_EDIT_LEAVE = "You are not authorized to edit this leave request"
+    ERROR_WHILE_EDITING_LEAVE = "Error occurred while editing the leave request"
     ACTIVE_ATTENDANCE_SESSION_FOUND = "Attendance Session Already Active For This User"
     ACTIVE_SESSION_FOR_TODAY = "You have already completed your attendance for today"
     NO_LOCATION_CONFIG_ADDED = (

@@ -1,3 +1,4 @@
+import html
 import os
 
 from dotenv import load_dotenv
@@ -5,6 +6,7 @@ from dotenv import load_dotenv
 from config.EnvConfig import EnvConfig
 from models.pydantic.HelperPydanticModel import (
     CreatePasswordPydanticBody,
+    LeaveAppliedNotifyMailModel,
     NewClientInquiryMailPydanticBody,
     NewOrganizationCreatedSuccessFully,
     VerifyEmailPydanticBody,
@@ -288,6 +290,35 @@ def NewAdminLoginGeneratedOtp(Otp_Code: str):
         .replace("{facebook_url}", FACEBOOK_LINK)
         .replace("{instagram_url}", INSTAGRAM_LINK)
         .replace("{linked_in_url}", LINKEDIN_LINK)
+    )
+
+    return html_content
+
+
+def NotifyRMForAppliedLeave(data: LeaveAppliedNotifyMailModel):
+
+    base_url = os.path.dirname(__file__)
+    path = os.path.join(base_url, "html", "notify-rm-for-applied-leave.html")
+    with open(path, "r") as file:
+        html_content = file.read()
+    html_content = (
+        (
+            html_content.replace("{manager_name}", html.escape(data.manager_name))
+            .replace("{employee_name}", html.escape(data.employee_name))
+            .replace("{employee_id}", html.escape(data.employee_id))
+            .replace("{department}", html.escape(data.department))
+            .replace("{designation}", html.escape(data.designation))
+            .replace("{leave_type}", html.escape(data.leave_type))
+            .replace("{total_days}", f"{data.total_days:g}")
+            .replace("{from_date}", data.from_date)
+            .replace("{to_date}", data.to_date)
+            .replace("{leave_reason}", html.escape(data.leave_reason))
+            .replace("{orbitrms_link}", data.orbitrms_link)
+            .replace("{hr_email}", data.hr_email)
+        )
+        .replace("{facebook_url}", FACEBOOK_LINK)
+        .replace("{instagram_url}", INSTAGRAM_LINK)
+        .replace("{linkedin_url}", LINKEDIN_LINK)
     )
 
     return html_content

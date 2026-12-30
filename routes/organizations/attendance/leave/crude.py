@@ -40,6 +40,7 @@ async def get_existing_leaves(
             Models.AttendanceLeavesModule.status != "rejected",
             Models.AttendanceLeavesModule.start_date <= data.end_date,
             Models.AttendanceLeavesModule.end_date >= data.start_date,
+            Models.AttendanceLeavesModule.id != data.exclude_leave_id,
         )
         .all()
     )
@@ -126,13 +127,31 @@ async def get_leave_balance(db: db_dependencies, leave_type_id: str, query_user_
     return leave_balance
 
 
-async def get_notify_employee(db: db_dependencies, notify_to: List[str]):
-    notify_to_users_array = db.query(Models.User).filter(Models.User.id.in_(notify_to)).all()
+async def get_notify_employee(db: db_dependencies, notify_to: Optional[List[str]], query_user_id: str):
+    # If notify_to is provided notify the selected users, otherwise fall back to the reporting manager
+    notify_user_ids = [user_id for user_id in (notify_to or []) if user_id and user_id != query_user_id]
+
+    if not notify_user_ids:
+        applicant_info = db.query(Models.EmployeeInfo).filter(Models.EmployeeInfo.user_id == query_user_id).first()
+        reporting_to_id = applicant_info.reporting_to_id if applicant_info else None
+
+        # For the admin the RM is self, so there is no one to notify
+        if not reporting_to_id or reporting_to_id == query_user_id:
+            return []
+
+        notify_user_ids = [reporting_to_id]
+
+    notify_to_users_array = (
+        db.query(Models.User)
+        .options(joinedload(Models.User.personal_info), joinedload(Models.User.employee_info))
+        .filter(Models.User.id.in_(notify_user_ids))
+        .all()
+    )
 
     return notify_to_users_array
 
 
-async def upload_leave_documents(upload_file: UploadFile):
+def upload_leave_documents(upload_file: UploadFile):
     unique_public_id = str(uuid.uuid4())
     folder = "leave_documents"
     file_name = upload_file.filename
@@ -173,7 +192,7 @@ async def apply_leave_func(
     if documents:
         uploaded_documents = [await run_in_threadpool(upload_leave_documents, doc) for doc in documents]
 
-    notify_employee = await get_notify_employee(db=db, notify_to=data.notify_to)
+    notify_employee = await get_notify_employee(db=db, notify_to=data.notify_to, query_user_id=query_user_id)
 
     leave_info = Models.AttendanceLeavesModule(
         leave_type_id=data.leave_type_id,
@@ -192,6 +211,41 @@ async def apply_leave_func(
     )
 
     db.add(leave_info)
+
+    db.commit()
+
+    return notify_employee
+
+
+async def edit_leave_func(
+    db: db_dependencies,
+    leave_info: Models.AttendanceLeavesModule,
+    data: ApplyLeavePydanticModel,
+    is_planned: bool,
+    total_days: float,
+    last_modified_by: Dict[str, str],
+    documents: Optional[List[UploadFile]] = None,
+):
+    if documents:
+        uploaded_documents = [await run_in_threadpool(upload_leave_documents, doc) for doc in documents]
+        existing_documents = json.loads(leave_info.documents) if leave_info.documents else []
+        leave_info.documents = json.dumps(existing_documents + uploaded_documents)
+
+    # Only re-resolve the notify users when notify_to is sent, otherwise keep the existing ones
+    if data.notify_to:
+        leave_info.notify_to_users = await get_notify_employee(
+            db=db, notify_to=data.notify_to, query_user_id=leave_info.user_id
+        )
+
+    leave_info.leave_type_id = data.leave_type_id
+    leave_info.start_date = data.start_date
+    leave_info.start_half = data.start_half
+    leave_info.end_date = data.end_date
+    leave_info.end_half = data.end_half
+    leave_info.description = data.description
+    leave_info.is_planned = is_planned
+    leave_info.total_days = total_days
+    leave_info.updated_by = json.dumps(last_modified_by)
 
     db.commit()
 
@@ -339,3 +393,12 @@ async def fetch_leave_types_crud_service(db: db_dependencies, user: dict):
     )
 
     return query_data
+
+
+async def get_organization_general_info(db: db_dependencies, organization_id: str):
+    organization_info = (
+        db.query(Models.OrganizationGeneralInfo)
+        .filter(Models.OrganizationGeneralInfo.organization_id == organization_id)
+        .first()
+    )
+    return organization_info

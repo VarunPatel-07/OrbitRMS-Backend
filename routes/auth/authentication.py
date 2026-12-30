@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from dns import query
 import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
@@ -458,7 +459,9 @@ async def sing_in(db: db_dependencies, user_info: SignIn, request: Request):
 #
 @authRoutes.get(path="/fetch-sessions", status_code=status.HTTP_200_OK)
 @limiter.limit(API_RATE_LIMITING)
-async def fetch_sessions(request: Request, db: db_dependencies, token: str = Depends(verify_token)):
+async def fetch_sessions(
+    request: Request, db: db_dependencies, token: str = Depends(verify_token), user_id: str = Query(..., alias="id")
+):
     try:
         #
         # *  We Will Firstly Check For The User's Authentication
@@ -471,8 +474,6 @@ async def fetch_sessions(request: Request, db: db_dependencies, token: str = Dep
                     "success": SUCCESS.FALSE,
                 },
             )
-
-        user_id = token["user_id"]
 
         session_id = token["session_id"]
 
@@ -500,18 +501,6 @@ async def fetch_sessions(request: Request, db: db_dependencies, token: str = Dep
                     "message": ERROR_MESSAGE.SIGN_IN_ORG_INACTIVE,
                     "success": SUCCESS.FALSE,
                 },
-            )
-
-        # We Will Also Check For The Relevant Session That This Particular Session Exists Or Not
-
-        if not any(session.id == session_id for session in user.sessions):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "message": ERROR_MESSAGE.UNAUTHORIZED_INVALID_TOKEN,
-                    "success": SUCCESS.FALSE,
-                },
-                headers={"WWW-Authenticate": "Bearer"},
             )
 
         #

@@ -62,6 +62,37 @@ async def handle_apply_leave(
         )
 
 
+# This is the api route that is used for editing the applied leave, only allowed while it is pending
+@attendanceRoute.put("/leave/edit", status_code=status.HTTP_200_OK)
+@limiter.limit(API_RATE_LIMITING)
+async def handle_edit_leave(
+    request: Request,
+    db: db_dependencies,
+    user: dict = Depends(UserAuthenticatorMiddleware),
+    leave_id: str = Query(..., alias="id"),
+    data: ApplyLeavePydanticModel = Depends(get_apply_leave_dependencies),
+    documents: Optional[List[UploadFile]] = File(None),
+):
+    try:
+        return await leaveController.edit_leave_request_service_function(
+            db,
+            user,
+            leave_id,
+            data,
+            documents,
+        )
+    except HTTPException as http_exception:
+        raise http_exception
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.ERROR_WHILE_EDITING_LEAVE,
+                "error": str(e),
+                "success": SUCCESS.FALSE,
+            },
+        )
+
 # This is the route that is used for fetching all the leaves For the user
 @attendanceRoute.get("/leave/fetch-all", status_code=status.HTTP_200_OK)
 @limiter.limit(API_RATE_LIMITING)
@@ -160,7 +191,6 @@ async def fetch_team_member_leaves(
                 "success": SUCCESS.FALSE,
             },
         )
-
 
 @attendanceRoute.get(path="/leaves/organization/fetch", status_code=status.HTTP_200_OK)
 @limiter.limit(API_RATE_LIMITING)

@@ -142,6 +142,8 @@ class EnvConfig:
     # REST API base URL
     REST_API_URL = os.getenv("REST_API_URL")
 
+    REST_API_URL_SECRET_KEY = os.getenv("REST_API_URL_SECRET_KEY")
+
     # & ----------- Ending Of The All The EnvSecrets Related To REST API ---------
 
     # ! ------- STARTING OF ALL THE SOCIAL MEDIA MODULE RELATED API KEY ---------

@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    text,
 )
 from sqlalchemy.dialects.mysql import CHAR, JSON
 from sqlalchemy.orm import backref, relationship
@@ -124,6 +125,11 @@ class OrganizationSettings(BaseModel):
         nullable=False,
     )
     organization = relationship("Organization", back_populates="organization_settings")
+
+    # Settings for the each Organization
+    weekly_off_days = Column(JSON, nullable=True, default=None)
+    attendance_alert_time = Column(String(5), nullable=False, default="12:00", server_default="12:00")
+    attendance_alert_enabled = Column(Boolean, nullable=False, default=True, server_default=text("1"))
 
 
 class FeedLikes(BaseModel):

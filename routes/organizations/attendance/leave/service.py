@@ -113,7 +113,7 @@ async def handle_apply_leave_service_function(
 
     leave_balance.available_leaves = leave_balance.available_leaves - total_days
 
-    await crudeController.apply_leave_func(
+    notify_users = await crudeController.apply_leave_func(
         db=db,
         data=data,
         is_planned=is_planned,
@@ -123,11 +123,174 @@ async def handle_apply_leave_service_function(
         documents=documents,
     )
 
+    if notify_users:
+        employee_data = await crudeController.get_employee_info(db=db, query_user_id=query_user_id)
+        organization_info = await crudeController.get_organization_general_info(
+            db=db, organization_id=user.organization_id
+        )
+
+        await utils.send_applied_leave_notify_mail(
+            notify_users=notify_users,
+            employee_data=employee_data,
+            organization_info=organization_info,
+            leave_type=leave_type,
+            data=data,
+            total_days=total_days,
+        )
+
     return {
         "message": SUCCESS_MESSAGE.LEAVE_APPLIED_SUCCESSFULLY,
         "success": SUCCESS.TRUE,
     }
 
+
+
+# edit_leave_request_service_function(db, user, leave_id, data, documents): Edit an applied leave while it is still pending.
+async def edit_leave_request_service_function(
+    db: db_dependencies,
+    user,
+    leave_id: str,
+    data: ApplyLeavePydanticModel,
+    documents=None,
+):
+    leave_info = await crudeController.get_leave_query_data(db=db, leave_id=leave_id)
+
+    if not leave_info:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.LEAVE_NOT_FOUND,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    created_by = leave_info.created_by
+    if isinstance(created_by, str):
+        created_by = json.loads(created_by)
+
+    created_by_user_id = created_by.get("user_id") if isinstance(created_by, dict) else None
+
+    if user.id not in [leave_info.user_id, created_by_user_id]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.NOT_AUTHORIZED_TO_EDIT_LEAVE,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    if leave_info.status != "pending":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.LEAVE_EDIT_ONLY_ALLOWED_WHEN_PENDING,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    start_date_utc = parse_to_utc_date(data.start_date)
+    end_date_utc = parse_to_utc_date(data.end_date)
+    current_date_utc = parse_to_utc_date(data.current_date)
+
+    existing_leave = await crudeController.get_existing_leaves(
+        db=db,
+        data=getExistingLeavesHelperPydanticModel(
+            query_user_id=leave_info.user_id,
+            start_date=data.start_date,
+            start_half=data.start_half,
+            end_date=data.end_date,
+            end_half=data.end_half,
+            exclude_leave_id=leave_info.id,
+        ),
+    )
+
+    if not existing_leave.get("success"):
+        raise HTTPException(
+            status_code=existing_leave.get("status_code"),
+            detail={
+                "message": existing_leave.get("message"),
+                "success": existing_leave.get("success"),
+            },
+        )
+
+    leave_type = await crudeController.get_leave(
+        db=db, leave_type_id=data.leave_type_id, organization_id=user.organization_id
+    )
+
+    if not leave_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.NO_LEAVE_TYPE_FOUND,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    is_planned = (start_date_utc - current_date_utc).days > 5
+
+    total_days = utils.calculate_total_days(
+        start_date_utc=start_date_utc,
+        end_date_utc=end_date_utc,
+        start_half=data.start_half,
+        end_half=data.end_half,
+    )
+
+    old_leave_balance = await crudeController.get_leave_balance(
+        db=db, leave_type_id=leave_info.leave_type_id, query_user_id=leave_info.user_id
+    )
+
+    is_same_leave_type = leave_info.leave_type_id == data.leave_type_id
+
+    new_leave_balance = (
+        old_leave_balance
+        if is_same_leave_type
+        else await crudeController.get_leave_balance(
+            db=db, leave_type_id=data.leave_type_id, query_user_id=leave_info.user_id
+        )
+    )
+
+    if not new_leave_balance:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.LEAVE_BALANCE_NOT_FOUND,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    # The days of the current request are given back before checking the balance for the edited request
+    available_leaves = new_leave_balance.available_leaves + (leave_info.total_days if is_same_leave_type else 0)
+
+    if available_leaves < total_days:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": ERROR_MESSAGE.ATTENDANCE_MODULE.INSUFFICIENT_LEAVE_BALANCE,
+                "success": SUCCESS.FALSE,
+            },
+        )
+
+    if old_leave_balance:
+        old_leave_balance.available_leaves += leave_info.total_days
+
+    new_leave_balance.available_leaves -= total_days
+
+    last_modified_by = model_to_filtered_dict(user.personal_info, ["user_id", "first_name", "last_name"])
+
+    await crudeController.edit_leave_func(
+        db=db,
+        leave_info=leave_info,
+        data=data,
+        is_planned=is_planned,
+        total_days=total_days,
+        last_modified_by=last_modified_by,
+        documents=documents,
+    )
+
+    return {
+        "message": SUCCESS_MESSAGE.LEAVE_UPDATED_SUCCESSFULLY,
+        "success": SUCCESS.TRUE,
+    }
 
 # 2. fetch_user_leaves(db, user, query_data): Fetch paginated applied leaves for the logged-in user.
 async def fetch_user_leaves(db: db_dependencies, user: dict, query_data: fetchAppliedLeavesQueryPydanticModel):
@@ -167,23 +330,25 @@ async def fetch_organization_leaves(
     user: dict,
     query_data: fetchAppliedOrganizationLeave,
 ):
-    query_data = await crudeController.get_leaves_data(
-        db=db, org_id=query_data.org_id, page=query_data.page, limit=query_data.limit
+    target_date = query_data.date or date.today()
+
+    leaves_data = await crudeController.get_leaves_data(
+        db=db, org_id=user.organization_id, page=query_data.page, limit=query_data.limit
     )
 
     users_data = []
 
-    for data in query_data.get("data"):
+    for data in leaves_data.get("data"):
         if data.applied_leaves:
             for leave in data.applied_leaves:
-                if leave.start_date <= query_data.date <= leave.end_date:
+                if parse_to_utc_date(leave.start_date) <= target_date <= parse_to_utc_date(leave.end_date):
                     users_data.append(leave)
 
     return {
         "message": SUCCESS_MESSAGE.LEAVES_FETCHED_SUCCESSFULLY,
         "success": SUCCESS.TRUE,
         "data": users_data,
-        "metadata": query_data.get("metadata"),
+        "metadata": leaves_data.get("metadata"),
     }
 
 
