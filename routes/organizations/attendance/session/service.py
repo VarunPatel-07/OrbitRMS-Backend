@@ -11,12 +11,21 @@ from routes.organizations.attendance.session import utils
 from utils.helper.helper import model_to_filtered_dict
 from utils.responseMessages import ERROR_MESSAGE, SUCCESS_MESSAGE
 from fastapi import Depends, status, HTTPException, Query
+from utils.helper.orgTimezone import get_month_range_utc, get_org_timezone, get_day_range_utc
+from jobs.backgroundTasks.attendanceModule.CloseForgottenSessions import is_session_forgotten, close_forgotten_session
 
 
 async def attendance_session_punch_in_service_function(
     db: db_dependencies, data: AttendancePunchInPydantic, user: dict
 ):
+    org_timezone = get_org_timezone(organization=user.organization)
+
     active_session = await crudeController.fetch_attendance_active_sessions_crude_service(db=db, user_id=user.id)
+
+    if active_session and is_session_forgotten(session=active_session, tz=org_timezone):
+        close_forgotten_session(session=active_session)
+        db.commit()
+        active_session = None
 
     if active_session:
         raise HTTPException(
@@ -27,8 +36,7 @@ async def attendance_session_punch_in_service_function(
             },
         )
 
-    today_start_date = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    today_end_date = today_start_date + timedelta(days=1)
+    today_start_date, today_end_date = get_day_range_utc(org_timezone)
 
     active_today_session = await crudeController.fetch_today_sessions_crude_service(
         db=db, user_id=user.id, today_start_date=today_start_date, today_end_date=today_end_date
@@ -120,17 +128,8 @@ async def fetch_punch_in_punch_out_status(
     month: int | None = Query(None, ge=1, le=12),
     year: int | None = Query(None),
 ):
-    current_date = datetime.utcnow()
-    target_year = year if year else current_date.year
-    target_month = month if month else current_date.month
 
-    start_of_month = datetime(target_year, target_month, 1)
-
-    # handle December edge case
-    if target_month == 12:
-        end_of_month = datetime(target_year + 1, 1, 1)
-    else:
-        end_of_month = datetime(target_year, target_month + 1, 1)
+    start_of_month, end_of_month = get_month_range_utc(get_org_timezone(user.organization), year, month)
 
     monthly_data = await crudeController.fetch_attendance_punch_in_out_status(
         db=db, user_id=user.id, start_of_month=start_of_month, end_of_month=end_of_month

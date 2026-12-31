@@ -8,9 +8,15 @@ from fastapi import HTTPException
 from rich import status
 from sqlalchemy import and_, distinct, func, case
 
+from config.EnvConfig import EnvConfig
+from mailer.HtmlEmailBody import NotifyRMForAppliedLeave
+from mailer.emailService.email_models import EmailSchema
+from mailer.emailService.email_queue_service import email_sender_function
+from models.pydantic.HelperPydanticModel import LeaveAppliedNotifyMailModel
+from models.pydantic.Organizations.AttendancePydanticModal import ApplyLeavePydanticModel
 from models.sql import Models
 from routes.organizations.attendance.leave.queryFilters import attendance_self_leave_quey_filter
-from utils.helper.helper import filter_fields
+from utils.helper.helper import filter_fields, parse_to_utc_date
 from utils.responseMessages import ERROR_MESSAGE
 
 
@@ -511,3 +517,52 @@ def formate_organization_employee_leaves_summary(org_base_query: list, total_emp
         "pending_leaves": summary.pending_leaves or 0,
         "cancelled_leaves": summary.cancelled_leaves or 0,
     }
+
+
+async def send_applied_leave_notify_mail(
+    notify_users: list,
+    employee_data,
+    organization_info,
+    leave_type,
+    data: ApplyLeavePydanticModel,
+    total_days: float,
+):
+    if not notify_users or not employee_data:
+        return
+
+    employee_info = employee_data.employee_info
+    portal_slug = organization_info.portal_slug if organization_info else ""
+    hr_email = organization_info.primary_email if organization_info else EnvConfig.ORBIT_CONTACT_EMAIL
+
+    for notify_user in notify_users:
+        recipient_email = notify_user.employee_info.employee_email if notify_user.employee_info else None
+
+        if not recipient_email:
+            continue
+
+        try:
+            email_body_data = LeaveAppliedNotifyMailModel(
+                manager_name=notify_user.personal_info.full_name if notify_user.personal_info else "",
+                employee_name=employee_data.personal_info.full_name if employee_data.personal_info else "",
+                employee_id=employee_info.employee_code if employee_info else "",
+                department=employee_info.department if employee_info else "",
+                designation=employee_info.designation if employee_info else "",
+                leave_type=leave_type.leave_name,
+                total_days=total_days,
+                from_date=f"{parse_to_utc_date(data.start_date):%d %b %Y} ({data.start_half.replace('_', ' ')})",
+                to_date=f"{parse_to_utc_date(data.end_date):%d %b %Y} ({data.end_half.replace('_', ' ')})",
+                leave_reason=data.description or "-",
+                orbitrms_link=f"{EnvConfig.FRONTEND_URL}/{portal_slug}/dashboard",
+                hr_email=hr_email,
+            )
+
+            email_instance = EmailSchema(
+                recipients_email=recipient_email,
+                subject=f"Leave Request: {email_body_data.employee_name} has applied for {email_body_data.leave_type}",
+                body=NotifyRMForAppliedLeave(email_body_data),
+                email_type="leave_applied_notify",
+            )
+
+            await email_sender_function(email_instance)
+        except Exception as e:
+            print(f"Error while sending the leave applied mail to {recipient_email}: {str(e)}")

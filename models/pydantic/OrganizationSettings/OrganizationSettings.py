@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import List
+from typing import List, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+WeekDay = Literal["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
 class AddEditHolidayPydanticModel(BaseModel):
@@ -35,3 +37,9 @@ class AddEditLocationConfigPydanticModel(BaseModel):
     location_coordinates: LocationCoordinatesPydanticModel
     allowed_radius_meters: int
     status: bool
+
+
+class UpdateAttendanceSettingsPydanticModel(BaseModel):
+    weekly_off_days: List[WeekDay]
+    attendance_alert_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    attendance_alert_enabled: bool

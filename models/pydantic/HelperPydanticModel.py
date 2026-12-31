@@ -9,6 +9,21 @@ class WelcomeEmployeeMailModel(BaseModel):
     create_password_link: str
 
 
+class LeaveAppliedNotifyMailModel(BaseModel):
+    manager_name: str
+    employee_name: str
+    employee_id: str
+    department: str
+    designation: str
+    leave_type: str
+    total_days: float
+    from_date: str
+    to_date: str
+    leave_reason: str
+    orbitrms_link: str
+    hr_email: str
+
+
 class NewOrganizationCreatedSuccessFully(BaseModel):
     user_name: str
     organization_name: str

@@ -1,6 +1,7 @@
-from arq import Retry
+from arq import Retry, cron
 
 from config.EnvConfig import EnvConfig
+from jobs.backgroundTasks.attendanceModule.CloseForgottenSessions import close_forgotten_sessions_job
 from mailer.emailService.connection import get_arq_connection_setting
 from mailer.emailService.email_delivery_state import (
     is_email_already_sent,
@@ -82,6 +83,7 @@ class WorkerSettings:
     """
 
     functions = [send_email_worker]
+    cron_jobs = [cron(close_forgotten_sessions_job, minute=5)]
     redis_settings = get_arq_connection_setting()
     queue_name = EMAIL_ARQ_QUEUE_NAME
     max_jobs = 10

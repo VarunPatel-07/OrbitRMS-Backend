@@ -328,7 +328,31 @@
               }
             ],
             "sub_modules": []
+          }
+        ]
+      },
+      {
+        "module_label": "leaves",
+        "module_title": "Leaves",
+        "is_active": true,
+        "permissions": [
+          {
+            "label": "view",
+            "is_allowed": true,
+            "show_input": false
           },
+          {
+            "label": "edit",
+            "is_allowed": true,
+            "show_input": false
+          },
+          {
+            "label": "delete",
+            "is_allowed": true,
+            "show_input": false
+          }
+        ],
+        "sub_modules": [
           {
             "module_label": "my_leaves",
             "module_title": "My Leaves",

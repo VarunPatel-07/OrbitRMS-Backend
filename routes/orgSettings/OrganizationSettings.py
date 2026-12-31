@@ -32,6 +32,7 @@ from models.pydantic.OrganizationSettings.OrganizationSettings import (
     AddEditHolidayPydanticModel,
     AddEditLocationConfigPydanticModel,
     CreateLeaveTypePydanticModel,
+    UpdateAttendanceSettingsPydanticModel,
 )
 from models.sql import Models
 from utils.helper.helper import filter_fields, model_to_filtered_dict
@@ -885,6 +886,70 @@ async def delete_location_config(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "message": ERROR_MESSAGE.UNABLE_TO_ADD_LOCATION_CONFIG,
+                "success": SUCCESS.FALSE,
+                "error": str(e),
+            },
+        )
+
+
+@orgSettings.put(path="/attendance-settings/update", status_code=status.HTTP_200_OK)
+@limiter.limit(API_RATE_LIMITING)
+async def update_attendance_settings(
+    request: Request,
+    db: db_dependencies,
+    data: UpdateAttendanceSettingsPydanticModel,
+    user: dict = Depends(UserAuthenticatorMiddleware),
+):
+    try:
+        can_edit = (
+            db.query(Models.PermissionModule.id)
+            .join(Models.PermissionModule.associated_permissions_module)
+            .filter(
+                Models.RoleAssociatedPermissionModule.role_module_id == user.employee_info.employee_role_id,
+                Models.RoleAssociatedPermissionModule.module_label == "organization_settings_details",
+                Models.PermissionModule.label == "edit",
+                Models.PermissionModule.is_allowed == True,
+            )
+            .first()
+        )
+
+        if not can_edit:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "message": "You don't have permission to update the attendance settings",
+                    "success": SUCCESS.FALSE,
+                },
+            )
+
+        settings = user.organization.organization_settings
+
+        if not settings:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"message": "Organization settings not found", "success": SUCCESS.FALSE},
+            )
+
+        settings.weekly_off_days = list(dict.fromkeys(data.weekly_off_days))
+        settings.attendance_alert_time = data.attendance_alert_time
+        settings.attendance_alert_enabled = data.attendance_alert_enabled
+
+        db.commit()
+
+        return {
+            "message": "Attendance settings updated successfully",
+            "success": SUCCESS.TRUE,
+            "data": data.model_dump(),
+        }
+
+    except HTTPException as http_exception:
+        raise http_exception
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "message": "Error while updating the attendance settings",
                 "success": SUCCESS.FALSE,
                 "error": str(e),
             },
